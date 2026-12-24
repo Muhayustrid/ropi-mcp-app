@@ -4,8 +4,23 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
+import {
+  IconBrandMark,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCopy,
+  IconDatabase,
+  IconExternal,
+  IconMessage,
+  IconPaperclip,
+  IconRefresh,
+  IconSearch,
+  IconSignOut,
+} from './icons';
 
-type Tab = 'explorer' | 'connection' | 'install';
+type Tab = 'explorer' | 'connection' | 'setup';
+type InspectorView = 'fields' | 'json';
 
 interface ConnectionStatus {
   ok: boolean;
@@ -50,23 +65,7 @@ const HARNESS_SNIPPETS = {
   install: `git clone https://github.com/Muhayustrid/ropi-mcp-app.git
 cd ropi-mcp-app
 node scripts/install.mjs`,
-  antigravity: `{
-  "mcpServers": {
-    "ropi": {
-      "command": "node",
-      "args": ["/path/to/ropi-mcp-app/dist/server.mjs"]
-    }
-  }
-}`,
-  claude: `{
-  "mcpServers": {
-    "ropi": {
-      "command": "node",
-      "args": ["/path/to/ropi-mcp-app/dist/server.mjs"]
-    }
-  }
-}`,
-  cursor: `{
+  json: `{
   "mcpServers": {
     "ropi": {
       "command": "node",
@@ -84,11 +83,40 @@ function formatModified(value?: string): string {
   return value.replace('T', ' ').slice(0, 16);
 }
 
-function docstatusLabel(value?: number): string {
-  if (value === 0) return 'Draft';
-  if (value === 1) return 'Submitted';
-  if (value === 2) return 'Cancelled';
-  return '';
+function docstatusInfo(value?: number): { label: string; dot: string } | null {
+  if (value === 0) return { label: 'Draft', dot: 'warn' };
+  if (value === 1) return { label: 'Submitted', dot: 'ok' };
+  if (value === 2) return { label: 'Cancelled', dot: 'err' };
+  return null;
+}
+
+function humanizeKey(key: string): string {
+  return key
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function shortHost(url?: string): string {
+  if (!url) return 'ropi.co.id';
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^https?:\/\//, '');
+  }
+}
+
+function formatPropertyValue(key: string, value: string | number | boolean, doc: Record<string, unknown>): string {
+  if (key === 'docstatus' && typeof value === 'number') {
+    const info = docstatusInfo(value);
+    return info ? `${info.label} (${value})` : String(value);
+  }
+  if (typeof value === 'number' && /(total|amount|rate|price|balance|cost|paid|qty)/i.test(key)) {
+    const formatted = value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const currency = typeof doc.currency === 'string' && !/qty/i.test(key) ? `${doc.currency} ` : '';
+    return `${currency}${formatted}`;
+  }
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return String(value);
 }
 
 function getStructured(result: unknown): Record<string, unknown> {
@@ -108,6 +136,7 @@ export function App() {
   });
 
   const [tab, setTab] = useState<Tab>('explorer');
+  const [inspectorView, setInspectorView] = useState<InspectorView>('fields');
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
 
@@ -126,15 +155,25 @@ export function App() {
   const [selectedName, setSelectedName] = useState('');
   const [documentData, setDocumentData] = useState<Record<string, unknown> | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
-  const [toast, setToast] = useState('');
+
+  const [copiedId, setCopiedId] = useState('');
+  const [actionMsg, setActionMsg] = useState('');
+
   const [oauthState, setOauthState] = useState<'idle' | 'starting' | 'waiting' | 'error'>('idle');
   const [oauthUrl, setOauthUrl] = useState('');
   const [oauthError, setOauthError] = useState('');
   const pollTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2000);
+  const flashAction = useCallback((msg: string) => {
+    setActionMsg(msg);
+    window.setTimeout(() => setActionMsg((cur) => (cur === msg ? '' : cur)), 2000);
+  }, []);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
   }, []);
 
   const refreshStatus = useCallback(async (force = true) => {
@@ -151,11 +190,11 @@ export function App() {
         setStatus(sc.status as ConnectionStatus);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Status check failed');
+      flashAction(err instanceof Error ? err.message : 'Status check failed');
     } finally {
       setLoadingStatus(false);
     }
-  }, [showToast]);
+  }, [flashAction]);
 
   const loadDocuments = useCallback(
     async (doctype: string, opts?: { start?: number; search?: string }) => {
@@ -223,11 +262,16 @@ export function App() {
   const searchDoctypes = useCallback(async (query: string) => {
     const client = appRef.current;
     if (!client) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDoctypeMatches([]);
+      return;
+    }
     setSearchingDoctypes(true);
     try {
       const res = await client.callServerTool({
         name: 'ropi_app_search_doctypes',
-        arguments: { query: query.trim(), limit: 24 },
+        arguments: { query: trimmed, limit: 30 },
       });
       const sc = getStructured(res);
       if (Array.isArray(sc.doctypes)) {
@@ -241,15 +285,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const client = new McpApp({ name: 'ROPI ERPNext', version: '1.0.0' }, {});
+    const client = new McpApp({ name: 'ROPI ERPNext', version: '1.1.0' }, {});
     appRef.current = client;
 
-    // Register handlers BEFORE connect() so no initial notification is missed.
     client.ontoolinput = ({ arguments: args }) => {
       if (args && typeof args === 'object') {
         const a = args as Record<string, unknown>;
-        if (typeof a.tab === 'string' && ['explorer', 'connection', 'install'].includes(a.tab)) {
-          setTab(a.tab as Tab);
+        if (typeof a.tab === 'string') {
+          if (a.tab === 'install') setTab('setup');
+          else if (a.tab === 'explorer' || a.tab === 'connection' || a.tab === 'setup') setTab(a.tab);
         }
         if (typeof a.query === 'string') setDoctypeQuery(a.query);
         if (typeof a.doctype === 'string' && a.doctype) setActiveDoctype(a.doctype);
@@ -262,10 +306,13 @@ export function App() {
         const st = sc.status as ConnectionStatus;
         setStatus(st);
         const initial = (sc.initial ?? {}) as Record<string, unknown>;
-        if (typeof initial.tab === 'string' && ['explorer', 'connection', 'install'].includes(initial.tab)) {
-          setTab(initial.tab as Tab);
+        if (typeof initial.tab === 'string') {
+          if (initial.tab === 'install') setTab('setup');
+          else if (initial.tab === 'explorer' || initial.tab === 'connection' || initial.tab === 'setup') {
+            setTab(initial.tab);
+          }
         } else {
-          setTab(st.ok ? 'explorer' : 'connection');
+          setTab('explorer');
         }
         if (st.ok) {
           const dt = typeof initial.doctype === 'string' && initial.doctype ? initial.doctype : 'Sales Invoice';
@@ -302,25 +349,15 @@ export function App() {
         });
         setConnected(true);
       } catch (err) {
-        if (active) showToast(err instanceof Error ? err.message : 'Host connect failed');
+        if (active) flashAction(err instanceof Error ? err.message : 'Host connect failed');
       }
     })();
 
     return () => {
       active = false;
-      if (pollTimerRef.current !== null) {
-        window.clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      stopPolling();
     };
-  }, [loadDocument, loadDocuments, searchDoctypes, showToast]);
-
-  const stopPolling = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-  }, []);
+  }, [flashAction, loadDocument, loadDocuments, searchDoctypes, stopPolling]);
 
   const handleBrowserLogin = useCallback(async () => {
     const client = appRef.current;
@@ -336,7 +373,7 @@ export function App() {
       const sc = getStructured(res);
       if (sc.error || typeof sc.authUrl !== 'string') {
         setOauthState('error');
-        setOauthError(String(sc.error || 'Could not start OAuth login.'));
+        setOauthError(String(sc.error || 'Could not start browser login.'));
         return;
       }
       setOauthUrl(sc.authUrl);
@@ -344,7 +381,7 @@ export function App() {
       try {
         await client.openLink({ url: sc.authUrl });
       } catch {
-        // Fallback link is shown right below if host blocks auto-open.
+        // Fallback button remains visible if host blocks auto-open.
       }
       pollTimerRef.current = window.setInterval(() => {
         void (async () => {
@@ -362,7 +399,7 @@ export function App() {
               }
               setTab('explorer');
               void loadDocuments(activeDoctype || 'Sales Invoice', { start: 0, search: '' });
-              showToast('Signed in with ERPNext!');
+              flashAction('Signed in');
             } else if (
               psc.status === 'failed' ||
               psc.status === 'cancelled' ||
@@ -371,10 +408,10 @@ export function App() {
             ) {
               stopPolling();
               setOauthState('error');
-              setOauthError(String(psc.error || 'Login did not complete.'));
+              setOauthError(String(psc.error || 'Sign-in did not complete.'));
             }
           } catch {
-            // Keep polling briefly while callback finishes.
+            // Continue polling briefly while callback completes.
           }
         })();
       }, 1500);
@@ -382,7 +419,7 @@ export function App() {
       setOauthState('error');
       setOauthError(err instanceof Error ? err.message : String(err));
     }
-  }, [activeDoctype, loadDocuments, refreshStatus, showToast, status?.siteUrl, stopPolling]);
+  }, [activeDoctype, flashAction, loadDocuments, refreshStatus, status?.siteUrl, stopPolling]);
 
   const handleLogout = useCallback(async () => {
     const client = appRef.current;
@@ -397,34 +434,44 @@ export function App() {
       setRows([]);
       setDocumentData(null);
       setSelectedName('');
-      showToast('Signed out');
+      flashAction('Signed out');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Sign out failed');
+      flashAction(err instanceof Error ? err.message : 'Sign out failed');
     }
-  }, [showToast, stopPolling]);
+  }, [flashAction, stopPolling]);
 
-  const badge = useMemo(() => {
-    if (!status) return { cls: 'warn', label: connected ? 'Checking…' : 'Connecting…' };
+  const statusMeta = useMemo(() => {
+    if (!status) return { cls: '', label: connected ? 'Checking…' : 'Connecting…' };
     if (status.ok) return { cls: 'ok', label: 'Connected' };
-    if (status.state === 'unauthorized') return { cls: 'err', label: 'Unauthorized (401)' };
-    if (status.state === 'unconfigured') return { cls: 'warn', label: 'Setup needed' };
-    return { cls: 'err', label: 'Error' };
+    if (status.state === 'unauthorized') return { cls: 'err', label: 'Unauthorized' };
+    if (status.state === 'unconfigured') return { cls: 'warn', label: 'Signed out' };
+    return { cls: 'err', label: 'Offline' };
   }, [connected, status]);
 
-  const summaryFields = useMemo(() => {
-    if (!documentData) return [];
-    const skip = new Set(['_comments', '_assign', '_liked_by', '_user_tags']);
-    return Object.entries(documentData)
-      .filter(([k, v]) => !skip.has(k) && v !== null && v !== '' && !Array.isArray(v) && typeof v !== 'object')
-      .slice(0, 14);
+  const { scalarFields, childTables } = useMemo(() => {
+    if (!documentData) return { scalarFields: [], childTables: [] };
+    const skip = new Set(['_comments', '_assign', '_liked_by', '_user_tags', 'idx']);
+    const scalars: Array<[string, string | number | boolean]> = [];
+    const tables: Array<[string, unknown[]]> = [];
+
+    for (const [k, v] of Object.entries(documentData)) {
+      if (skip.has(k) || v === null || v === undefined || v === '') continue;
+      if (Array.isArray(v)) {
+        tables.push([k, v]);
+      } else if (typeof v !== 'object') {
+        scalars.push([k, v as string | number | boolean]);
+      }
+    }
+    return { scalarFields: scalars, childTables: tables };
   }, [documentData]);
 
-  const handleCopy = async (text: string, label: string) => {
+  const handleCopy = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      showToast(`${label} copied`);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === id ? '' : cur)), 1600);
     } catch {
-      showToast('Copy blocked in iframe');
+      flashAction('Copy blocked');
     }
   };
 
@@ -440,9 +487,9 @@ export function App() {
           },
         ],
       });
-      showToast('Attached to next message');
+      flashAction('Attached');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not attach context');
+      flashAction(err instanceof Error ? err.message : 'Attach failed');
     }
   };
 
@@ -459,348 +506,574 @@ export function App() {
           },
         ],
       });
-      showToast('Sent to conversation');
+      flashAction('Sent to chat');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not send message');
+      flashAction(err instanceof Error ? err.message : 'Send failed');
     }
   };
 
+  const displayedDoctypes = doctypeMatches.length > 0 ? doctypeMatches : PRESET_DOCTYPES;
+  const pageStart = rows.length ? start + 1 : 0;
+  const pageEnd = start + rows.length;
+
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">R</div>
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title">ROPI ERPNext</div>
-            <div className="brand-sub">
-              {status?.siteUrl || 'https://ropi.co.id'}
-              {status?.serverInfo?.version ? ` · Frappe ${status.serverInfo.version}` : ''}
-            </div>
-          </div>
-        </div>
-        <div className="topbar-actions">
-          <span className={`badge ${badge.cls}`}>
-            <span className="badge-dot" />
-            {badge.label}
+    <div className="workbench">
+      <header className="header">
+        <div className="header-left">
+          <IconBrandMark size={19} />
+          <span className="brand-name">ROPI ERPNext</span>
+          <span className="brand-sep">/</span>
+          <span className="brand-host tabular">
+            {shortHost(status?.siteUrl)}
+            {status?.serverInfo?.version ? ` · v${status.serverInfo.version}` : ''}
           </span>
-          <button className="btn btn-sm" onClick={() => void refreshStatus(true)} disabled={loadingStatus}>
-            {loadingStatus ? 'Checking…' : 'Refresh'}
+        </div>
+
+        <div className="header-right">
+          <div className="seg" role="tablist" aria-label="Views">
+            <button
+              role="tab"
+              aria-selected={tab === 'explorer'}
+              className={`seg-btn ${tab === 'explorer' ? 'active' : ''}`}
+              onClick={() => setTab('explorer')}
+            >
+              Explorer
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'connection'}
+              className={`seg-btn ${tab === 'connection' ? 'active' : ''}`}
+              onClick={() => setTab('connection')}
+            >
+              Connection
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'setup'}
+              className={`seg-btn ${tab === 'setup' ? 'active' : ''}`}
+              onClick={() => setTab('setup')}
+            >
+              Setup
+            </button>
+          </div>
+
+          <span className="status-inline" title={status?.error || status?.serverInfo?.connectedUser || statusMeta.label}>
+            <span className={`dot ${statusMeta.cls}`} />
+            <span className="status-label">{statusMeta.label}</span>
+          </span>
+
+          <button
+            className="btn btn-ghost btn-icon"
+            onClick={() => void refreshStatus(true)}
+            disabled={loadingStatus}
+            title="Refresh connection status"
+            aria-label="Refresh connection status"
+          >
+            <IconRefresh size={13} className={loadingStatus ? 'spin' : undefined} />
           </button>
         </div>
       </header>
 
-      {status && !status.ok && (
-        <div className={`banner ${status.state === 'unauthorized' ? 'err' : 'warn'}`}>
-          <strong>
-            {status.state === 'unauthorized'
-              ? 'Session expired or unauthorized (HTTP 401)'
-              : status.state === 'unconfigured'
-                ? 'Sign in to ROPI ERPNext'
-                : 'Unable to reach ROPI MCP server'}
-          </strong>
-          <span>{status.error}</span>
-          <div className="row" style={{ marginTop: 4 }}>
-            <button
-              className="btn btn-primary"
-              onClick={() => void handleBrowserLogin()}
-              disabled={oauthState === 'starting' || oauthState === 'waiting'}
-            >
-              {oauthState === 'starting'
-                ? 'Starting login…'
-                : oauthState === 'waiting'
-                  ? 'Waiting for browser login…'
-                  : 'Sign in with ERPNext (No API Key)'}
-            </button>
-            {oauthUrl && oauthState === 'waiting' && (
+      <main className="body">
+        {tab === 'explorer' && status && !status.ok && (
+          <section className="center-state">
+            <IconBrandMark size={36} />
+            <h1 className="center-title">
+              {status.state === 'unauthorized'
+                ? 'Session expired'
+                : status.state === 'unconfigured'
+                  ? 'Sign in to ROPI ERPNext'
+                  : 'Cannot reach ERPNext'}
+            </h1>
+            <p className="center-desc">
+              {status.state === 'unconfigured'
+                ? 'Each user signs in directly with their own ERPNext account via OAuth 2.0. No API keys to copy.'
+                : status.error}
+            </p>
+            <div className="center-actions">
               <button
-                className="btn"
-                onClick={() => {
-                  const c = appRef.current;
-                  if (c) void c.openLink({ url: oauthUrl });
-                }}
+                className="btn btn-primary btn-lg"
+                onClick={() => void handleBrowserLogin()}
+                disabled={oauthState === 'starting' || oauthState === 'waiting'}
               >
-                Open login page again
+                <IconExternal size={13} />
+                {oauthState === 'starting'
+                  ? 'Starting sign-in…'
+                  : oauthState === 'waiting'
+                    ? 'Waiting for browser…'
+                    : 'Sign in with ERPNext'}
               </button>
-            )}
-          </div>
-          {oauthError && <span style={{ fontWeight: 600 }}>{oauthError}</span>}
-          <span style={{ opacity: 0.85, fontSize: 11.5 }}>
-            Prefer CLI? Run <code>node dist/server.mjs login</code> (or <code>node scripts/install.mjs</code>).
-          </span>
-        </div>
-      )}
-
-      <nav className="tabs" role="tablist">
-        <button className={`tab ${tab === 'explorer' ? 'active' : ''}`} onClick={() => setTab('explorer')}>
-          Explorer
-        </button>
-        <button className={`tab ${tab === 'connection' ? 'active' : ''}`} onClick={() => setTab('connection')}>
-          Connection
-        </button>
-        <button className={`tab ${tab === 'install' ? 'active' : ''}`} onClick={() => setTab('install')}>
-          Install &amp; Harnesses
-        </button>
-      </nav>
-
-      {tab === 'explorer' && (
-        <>
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-            <div className="row">
-              <input
-                className="input"
-                value={doctypeQuery}
-                onChange={(e) => setDoctypeQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void searchDoctypes(doctypeQuery);
-                }}
-                placeholder="Search DocTypes (e.g. Stock, Invoice, Production)…"
-              />
-              <button
-                className="btn btn-primary"
-                onClick={() => void searchDoctypes(doctypeQuery)}
-                disabled={searchingDoctypes || !status?.ok}
-              >
-                {searchingDoctypes ? 'Searching…' : 'Search DocTypes'}
-              </button>
-            </div>
-            <div className="chips">
-              {(doctypeMatches.length > 0 ? doctypeMatches : PRESET_DOCTYPES).map((dt) => (
+              {oauthUrl && oauthState === 'waiting' && (
                 <button
-                  key={dt}
-                  className={`chip ${dt === activeDoctype ? 'active' : ''}`}
+                  className="btn btn-lg"
                   onClick={() => {
-                    setDocSearch('');
-                    setSelectedName('');
-                    setDocumentData(null);
-                    void loadDocuments(dt, { start: 0, search: '' });
+                    const c = appRef.current;
+                    if (c) void c.openLink({ url: oauthUrl });
                   }}
                 >
-                  {dt}
+                  Re-open browser
                 </button>
-              ))}
+              )}
+              <button className="btn btn-ghost btn-lg" onClick={() => setTab('setup')}>
+                CLI &amp; harness setup
+              </button>
             </div>
-          </div>
+            {oauthError && <div className="center-error">{oauthError}</div>}
+            <div className="center-foot">
+              Terminal alternative: <code>node dist/server.mjs login</code>
+            </div>
+          </section>
+        )}
 
-          <div className="explorer-grid">
-            <section className="card">
-              <div className="panel-head">
-                <span className="panel-title">
-                  {activeDoctype}
-                  {totalDocs !== null ? ` (${totalDocs})` : ''}
-                </span>
-                <div className="row" style={{ gap: 4 }}>
-                  <button
-                    className="btn btn-sm"
-                    disabled={loadingDocs || start <= 0}
-                    onClick={() => void loadDocuments(activeDoctype, { start: Math.max(0, start - 20) })}
-                  >
-                    Prev
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    disabled={loadingDocs || rows.length < 20}
-                    onClick={() => void loadDocuments(activeDoctype, { start: start + 20 })}
-                  >
-                    Next
-                  </button>
+        {tab === 'explorer' && (!status || status.ok) && (
+          <div className="explorer">
+            <aside className="rail" aria-label="DocTypes">
+              <div className="rail-search">
+                <div className="field-wrap">
+                  <span className="field-icon">
+                    <IconSearch size={12} />
+                  </span>
+                  <input
+                    className="input with-icon"
+                    value={doctypeQuery}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDoctypeQuery(val);
+                      if (!val.trim()) setDoctypeMatches([]);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void searchDoctypes(doctypeQuery);
+                    }}
+                    placeholder="Find DocType…"
+                    aria-label="Find DocType"
+                  />
                 </div>
               </div>
-              <div className="row" style={{ marginBottom: 8 }}>
-                <input
-                  className="input"
-                  value={docSearch}
-                  onChange={(e) => setDocSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void loadDocuments(activeDoctype, { start: 0, search: docSearch });
-                  }}
-                  placeholder="Filter by name…"
-                />
+              <div className="rail-list">
+                <div className="rail-group-label">
+                  {searchingDoctypes
+                    ? 'Searching…'
+                    : doctypeMatches.length > 0
+                      ? 'Matches'
+                      : 'Common'}
+                </div>
+                {displayedDoctypes.map((dt) => (
+                  <button
+                    key={dt}
+                    className={`rail-item ${dt === activeDoctype ? 'active' : ''}`}
+                    onClick={() => {
+                      setDocSearch('');
+                      setSelectedName('');
+                      setDocumentData(null);
+                      void loadDocuments(dt, { start: 0, search: '' });
+                    }}
+                    title={dt}
+                  >
+                    <IconDatabase size={12} />
+                    <span>{dt}</span>
+                  </button>
+                ))}
+              </div>
+            </aside>
+
+            <section className="list-pane" aria-label="Documents">
+              <div className="pane-bar">
+                <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline' }}>
+                  <span className="pane-title">{activeDoctype}</span>
+                  {totalDocs !== null && (
+                    <span className="pane-count tabular">{totalDocs.toLocaleString()}</span>
+                  )}
+                </div>
                 <button
-                  className="btn btn-sm"
+                  className="btn btn-ghost btn-icon"
+                  onClick={() => void loadDocuments(activeDoctype, { start, search: docSearch })}
                   disabled={loadingDocs || !status?.ok}
-                  onClick={() => void loadDocuments(activeDoctype, { start: 0, search: docSearch })}
+                  title="Reload list"
+                  aria-label="Reload list"
                 >
-                  Load
+                  <IconRefresh size={12} className={loadingDocs ? 'spin' : undefined} />
                 </button>
               </div>
-              {docsError && <div className="banner err" style={{ marginBottom: 8 }}>{docsError}</div>}
-              <div className="doc-list">
-                {loadingDocs && <div className="empty">Loading {activeDoctype}…</div>}
-                {!loadingDocs && rows.length === 0 && (
-                  <div className="empty">
-                    {status?.ok ? 'No documents found.' : 'Connect credentials to browse documents.'}
+
+              <div className="list-filter">
+                <div className="field-wrap">
+                  <span className="field-icon">
+                    <IconSearch size={12} />
+                  </span>
+                  <input
+                    className="input with-icon"
+                    value={docSearch}
+                    onChange={(e) => setDocSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void loadDocuments(activeDoctype, { start: 0, search: docSearch });
+                    }}
+                    placeholder="Filter by ID…"
+                    aria-label="Filter documents by ID"
+                  />
+                </div>
+              </div>
+
+              {docsError && <div className="inline-err">{docsError}</div>}
+
+              <div className="list-scroll">
+                {(loadingDocs || !status) && (
+                  <div className="skeleton-list" aria-label="Loading documents">
+                    <div className="skel-row"><div className="skel med" /><div className="skel short" /></div>
+                    <div className="skel-row"><div className="skel" /><div className="skel short" /></div>
+                    <div className="skel-row"><div className="skel med" /><div className="skel short" /></div>
+                    <div className="skel-row"><div className="skel" /><div className="skel short" /></div>
+                    <div className="skel-row"><div className="skel med" /><div className="skel short" /></div>
                   </div>
                 )}
+
+                {!loadingDocs && status?.ok && rows.length === 0 && !docsError && (
+                  <div className="empty-state">
+                    No {activeDoctype} records match your filter.
+                  </div>
+                )}
+
                 {!loadingDocs &&
                   rows.map((row) => {
                     const docName = String(row.name ?? '');
+                    const state = docstatusInfo(row.docstatus);
                     return (
                       <button
                         key={docName}
-                        className={`doc-item ${docName === selectedName ? 'selected' : ''}`}
+                        className={`doc-row ${docName === selectedName ? 'selected' : ''}`}
                         onClick={() => void loadDocument(activeDoctype, docName)}
                       >
-                        <span className="doc-name">{docName}</span>
-                        <span className="doc-meta">
-                          {row.docstatus !== undefined && docstatusLabel(row.docstatus) && (
-                            <span>{docstatusLabel(row.docstatus)}</span>
-                          )}
-                          {row.modified && <span>{formatModified(row.modified)}</span>}
-                        </span>
+                        <div className="doc-row-top">
+                          <span className="doc-row-name">{docName}</span>
+                        </div>
+                        <div className="doc-row-bottom">
+                          <span className="doc-state">
+                            {state ? (
+                              <>
+                                <span className={`dot ${state.dot}`} />
+                                {state.label}
+                              </>
+                            ) : (
+                              row.owner || ''
+                            )}
+                          </span>
+                          <span className="tabular">{formatModified(row.modified)}</span>
+                        </div>
                       </button>
                     );
                   })}
               </div>
-            </section>
 
-            <section className="card">
-              <div className="panel-head">
-                <span className="panel-title">{selectedName || 'Document Details'}</span>
-                <div className="row" style={{ gap: 5 }}>
-                  {selectedName && capabilities.updateModelContext && (
-                    <button className="btn btn-sm" onClick={() => void handleAttachContext()}>
-                      Attach context
-                    </button>
-                  )}
-                  {selectedName && capabilities.message && (
-                    <button className="btn btn-sm btn-primary" onClick={() => void handleAskInChat()}>
-                      Ask in chat
-                    </button>
-                  )}
+              <div className="pager tabular">
+                <span>
+                  {rows.length > 0 ? `${pageStart}–${pageEnd}` : '0'}
+                  {totalDocs !== null ? ` of ${totalDocs.toLocaleString()}` : ''}
+                </span>
+                <div style={{ display: 'flex', gap: 2 }}>
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    disabled={loadingDocs || start <= 0}
+                    onClick={() => void loadDocuments(activeDoctype, { start: Math.max(0, start - 20) })}
+                    aria-label="Previous page"
+                  >
+                    <IconChevronLeft size={13} />
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    disabled={loadingDocs || rows.length < 20}
+                    onClick={() => void loadDocuments(activeDoctype, { start: start + 20 })}
+                    aria-label="Next page"
+                  >
+                    <IconChevronRight size={13} />
+                  </button>
                 </div>
               </div>
-              {loadingDoc && <div className="empty">Loading document…</div>}
-              {!loadingDoc && !documentData && (
-                <div className="empty">Select a document on the left to inspect its fields and JSON.</div>
-              )}
-              {!loadingDoc && documentData && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {summaryFields.length > 0 && (
-                    <div className="kv-grid">
-                      {summaryFields.map(([k, v]) => (
-                        <React.Fragment key={k}>
-                          <div className="kv-key">{k}</div>
-                          <div className="kv-val">{String(v)}</div>
-                        </React.Fragment>
-                      ))}
+            </section>
+
+            <section className="inspector" aria-label="Document Inspector">
+              {selectedName && (
+                <div className="inspector-head">
+                  <div className="inspector-title-group">
+                    <span className="crumb-dt">{activeDoctype}</span>
+                    <span className="crumb-sep">/</span>
+                    <span className="crumb-name">{selectedName}</span>
+                    <button
+                      className="btn btn-ghost btn-icon"
+                      onClick={() => void handleCopy('doc-id', selectedName)}
+                      title="Copy document ID"
+                      aria-label="Copy document ID"
+                    >
+                      {copiedId === 'doc-id' ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                    </button>
+                  </div>
+
+                  <div className="inspector-actions">
+                    {actionMsg && (
+                      <span className="feedback-msg">
+                        <IconCheck size={12} />
+                        {actionMsg}
+                      </span>
+                    )}
+                    <div className="seg" role="tablist" aria-label="Inspector view">
+                      <button
+                        className={`seg-btn ${inspectorView === 'fields' ? 'active' : ''}`}
+                        onClick={() => setInspectorView('fields')}
+                      >
+                        Fields
+                      </button>
+                      <button
+                        className={`seg-btn ${inspectorView === 'json' ? 'active' : ''}`}
+                        onClick={() => setInspectorView('json')}
+                      >
+                        JSON
+                      </button>
                     </div>
-                  )}
-                  <pre className="code">{JSON.stringify(documentData, null, 2)}</pre>
+                    {capabilities.updateModelContext && (
+                      <button className="btn" onClick={() => void handleAttachContext()} title="Attach to next message">
+                        <IconPaperclip size={12} />
+                        Attach
+                      </button>
+                    )}
+                    {capabilities.message && (
+                      <button className="btn btn-primary" onClick={() => void handleAskInChat()}>
+                        <IconMessage size={12} />
+                        Ask
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
+
+              <div className="inspector-body">
+                {loadingDoc && (
+                  <div className="skeleton-list" style={{ padding: '4px 0' }}>
+                    <div className="skel med" />
+                    <div className="skel" />
+                    <div className="skel short" />
+                    <div className="skel med" />
+                  </div>
+                )}
+
+                {!loadingDoc && !documentData && (
+                  <div className="empty-state" style={{ marginTop: 48 }}>
+                    Select a document from the list to inspect its fields, child tables, and JSON payload.
+                  </div>
+                )}
+
+                {!loadingDoc && documentData && inspectorView === 'fields' && (
+                  <>
+                    <div className="section-heading">Properties</div>
+                    <table className="kv-table">
+                      <tbody>
+                        {scalarFields.map(([k, v]) => (
+                          <tr key={k}>
+                            <th>{humanizeKey(k)}</th>
+                            <td className="tabular">{formatPropertyValue(k, v, documentData)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    {childTables.length > 0 && (
+                      <>
+                        <div className="section-heading">Linked tables</div>
+                        <div>
+                          {childTables.map(([k, arr]) => (
+                            <div className="child-row" key={k}>
+                              <span>{humanizeKey(k)}</span>
+                              <span className="tabular" style={{ color: 'var(--fg-3)' }}>
+                                {arr.length} {arr.length === 1 ? 'row' : 'rows'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+
+                {!loadingDoc && documentData && inspectorView === 'json' && (
+                  <div>
+                    <div className="settings-head" style={{ marginBottom: 8 }}>
+                      <span className="crumb-dt">Raw payload</span>
+                      <button
+                        className="btn"
+                        onClick={() => void handleCopy('doc-json', JSON.stringify(documentData, null, 2))}
+                      >
+                        {copiedId === 'doc-json' ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                        {copiedId === 'doc-json' ? 'Copied' : 'Copy JSON'}
+                      </button>
+                    </div>
+                    <pre className="code-block">{JSON.stringify(documentData, null, 2)}</pre>
+                  </div>
+                )}
+              </div>
             </section>
           </div>
-        </>
-      )}
+        )}
 
-      {tab === 'connection' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <section className="card">
-            <div className="panel-head">
-              <span className="panel-title">Connection Diagnostics</span>
-              <div className="row" style={{ gap: 5 }}>
-                {status?.authSource === 'oauth' && (
-                  <button className="btn btn-sm" onClick={() => void handleLogout()}>
-                    Sign out
-                  </button>
+        {tab === 'connection' && (
+          <div className="settings-scroll">
+            <div className="settings-inner">
+              <div className="settings-block">
+                <div className="settings-head">
+                  <h2 className="settings-title">Account &amp; session</h2>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {status?.authSource === 'oauth' && (
+                      <button className="btn" onClick={() => void handleLogout()}>
+                        <IconSignOut size={12} />
+                        Sign out
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => void handleBrowserLogin()}
+                      disabled={oauthState === 'starting' || oauthState === 'waiting'}
+                    >
+                      <IconExternal size={12} />
+                      {oauthState === 'waiting'
+                        ? 'Waiting…'
+                        : status?.ok
+                          ? 'Switch account'
+                          : 'Sign in with ERPNext'}
+                    </button>
+                  </div>
+                </div>
+                <p className="settings-desc">
+                  OAuth 2.0 + PKCE stores each user&apos;s session locally and refreshes tokens automatically.
+                </p>
+
+                <table className="kv-table">
+                  <tbody>
+                    <tr>
+                      <th>Status</th>
+                      <td>
+                        <span className="status-inline">
+                          <span className={`dot ${statusMeta.cls}`} />
+                          {status?.state || 'unknown'}
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>User</th>
+                      <td>{status?.serverInfo?.connectedUser || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>Site URL</th>
+                      <td className="kv-mono">{status?.siteUrl || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>MCP endpoint</th>
+                      <td className="kv-mono">{status?.mcpUrl || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>Frappe version</th>
+                      <td className="tabular">{status?.serverInfo?.version || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>Proxied tools</th>
+                      <td className="tabular">{status?.toolCount ?? 0}</td>
+                    </tr>
+                    <tr>
+                      <th>Auth source</th>
+                      <td>{status?.authSource || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>Auth header</th>
+                      <td className="kv-mono">{status?.maskedAuth || '—'}</td>
+                    </tr>
+                    <tr>
+                      <th>Local config</th>
+                      <td className="kv-mono">{status?.configPath || '—'}</td>
+                    </tr>
+                    {status?.note && (
+                      <tr>
+                        <th>Note</th>
+                        <td>{status.note}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="settings-block">
+                <div className="settings-head">
+                  <h2 className="settings-title">
+                    Installed apps
+                    <span className="pane-count tabular">{status?.serverInfo?.installedApps?.length ?? 0}</span>
+                  </h2>
+                </div>
+                {status?.serverInfo?.installedApps?.length ? (
+                  <div className="apps-grid">
+                    {status.serverInfo.installedApps.map((appName) => (
+                      <div className="app-entry" key={appName}>
+                        {appName}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="settings-desc">Sign in to load installed Frappe app metadata.</p>
                 )}
-                <button
-                  className="btn btn-sm btn-primary"
-                  onClick={() => void handleBrowserLogin()}
-                  disabled={oauthState === 'starting' || oauthState === 'waiting'}
-                >
-                  {oauthState === 'waiting' ? 'Waiting…' : status?.ok ? 'Switch account' : 'Sign in with ERPNext'}
-                </button>
               </div>
             </div>
-            <div className="kv-grid">
-              <div className="kv-key">Status</div>
-              <div className="kv-val">{status?.state || 'unknown'}</div>
-              <div className="kv-key">Site URL</div>
-              <div className="kv-val">{status?.siteUrl || '-'}</div>
-              <div className="kv-key">MCP Endpoint</div>
-              <div className="kv-val">{status?.mcpUrl || '-'}</div>
-              <div className="kv-key">Connected User</div>
-              <div className="kv-val">{status?.serverInfo?.connectedUser || '-'}</div>
-              <div className="kv-key">Frappe Version</div>
-              <div className="kv-val">{status?.serverInfo?.version || '-'}</div>
-              <div className="kv-key">Proxied Tools</div>
-              <div className="kv-val">{status?.toolCount ?? 0}</div>
-              <div className="kv-key">Auth Source</div>
-              <div className="kv-val">{status?.authSource || '-'}</div>
-              <div className="kv-key">Auth Header</div>
-              <div className="kv-val">{status?.maskedAuth || '-'}</div>
-              <div className="kv-key">Config Path</div>
-              <div className="kv-val">{status?.configPath || '-'}</div>
-              {status?.note && (
-                <>
-                  <div className="kv-key">Auto-Fix Note</div>
-                  <div className="kv-val">{status.note}</div>
-                </>
-              )}
-            </div>
-          </section>
+          </div>
+        )}
 
-          <section className="card">
-            <div className="panel-head">
-              <span className="panel-title">
-                Installed Frappe Apps ({status?.serverInfo?.installedApps?.length ?? 0})
-              </span>
-            </div>
-            {status?.serverInfo?.installedApps?.length ? (
-              <div className="apps-list">
-                {status.serverInfo.installedApps.map((appName) => (
-                  <span key={appName} className="app-pill">
-                    {appName}
-                  </span>
-                ))}
+        {tab === 'setup' && (
+          <div className="settings-scroll">
+            <div className="settings-inner">
+              <div className="settings-block">
+                <div className="settings-head">
+                  <h2 className="settings-title">One-command install</h2>
+                  <button
+                    className="btn"
+                    onClick={() => void handleCopy('install', HARNESS_SNIPPETS.install)}
+                  >
+                    {copiedId === 'install' ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                    {copiedId === 'install' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <p className="settings-desc">
+                  Clones the pre-built bundle (Node.js 20+ only), signs you in via browser, and installs the
+                  Antigravity plugin automatically.
+                </p>
+                <pre className="code-block">{HARNESS_SNIPPETS.install}</pre>
               </div>
-            ) : (
-              <div className="muted">No app metadata available yet.</div>
-            )}
-          </section>
-        </div>
-      )}
 
-      {tab === 'install' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="panel-head" style={{ marginBottom: 0 }}>
-              <span className="panel-title">One-Command Setup (Recommended)</span>
-              <button className="btn btn-sm" onClick={() => void handleCopy(HARNESS_SNIPPETS.install, 'Command')}>
-                Copy
-              </button>
-            </div>
-            <div className="muted">
-              Saves normalized credentials once to <code>~/.config/ropi-mcp/config.json</code> (chmod 0600) and
-              installs the Antigravity plugin automatically.
-            </div>
-            <pre className="code">{HARNESS_SNIPPETS.install}</pre>
-          </section>
+              <div className="settings-block">
+                <div className="settings-head">
+                  <h2 className="settings-title">Antigravity, Claude Code &amp; Cursor</h2>
+                  <button
+                    className="btn"
+                    onClick={() => void handleCopy('json', HARNESS_SNIPPETS.json)}
+                  >
+                    {copiedId === 'json' ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                    {copiedId === 'json' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <p className="settings-desc">
+                  No secrets required in harness config — every harness reads the local session created during login.
+                </p>
+                <pre className="code-block">{HARNESS_SNIPPETS.json}</pre>
+              </div>
 
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="panel-head" style={{ marginBottom: 0 }}>
-              <span className="panel-title">Antigravity / Claude Code / Cursor</span>
-              <button className="btn btn-sm" onClick={() => void handleCopy(HARNESS_SNIPPETS.antigravity, 'JSON')}>
-                Copy
-              </button>
+              <div className="settings-block">
+                <div className="settings-head">
+                  <h2 className="settings-title">OpenAI Codex</h2>
+                  <button
+                    className="btn"
+                    onClick={() => void handleCopy('codex', HARNESS_SNIPPETS.codex)}
+                  >
+                    {copiedId === 'codex' ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                    {copiedId === 'codex' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <p className="settings-desc">Add to <code>~/.codex/config.toml</code>.</p>
+                <pre className="code-block">{HARNESS_SNIPPETS.codex}</pre>
+              </div>
             </div>
-            <pre className="code">{HARNESS_SNIPPETS.antigravity}</pre>
-          </section>
-
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="panel-head" style={{ marginBottom: 0 }}>
-              <span className="panel-title">OpenAI Codex (~/.codex/config.toml)</span>
-              <button className="btn btn-sm" onClick={() => void handleCopy(HARNESS_SNIPPETS.codex, 'TOML')}>
-                Copy
-              </button>
-            </div>
-            <pre className="code">{HARNESS_SNIPPETS.codex}</pre>
-          </section>
-        </div>
-      )}
-
-      {toast && <div className="toast">{toast}</div>}
+          </div>
+        )}
+      </main>
     </div>
   );
 }
