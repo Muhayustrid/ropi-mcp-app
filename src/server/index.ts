@@ -20,15 +20,18 @@ import {
 const APP_URI = 'ui://ropi/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 const APP_ONLY_META = { ui: { visibility: ['app'] } };
-const OPEN_ROPI_META = {
-  ui: { resourceUri: APP_URI },
-  'com.google.antigravity/ui': {
-    entrypoints: [
-      { type: 'aux_pane', title: 'ROPI ERPNext' },
-      { type: 'global', title: 'ROPI ERPNext' },
-    ],
-  },
-};
+const NO_ENTRYPOINTS = process.env.ROPI_NO_ENTRYPOINTS === '1' || process.env.ROPI_NO_ENTRYPOINTS === 'true';
+const OPEN_ROPI_META = NO_ENTRYPOINTS
+  ? { ui: { resourceUri: APP_URI } }
+  : {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: 'ROPI ERPNext' },
+          { type: 'global', title: 'ROPI ERPNext' },
+        ],
+      },
+    };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 

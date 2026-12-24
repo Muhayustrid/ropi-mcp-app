@@ -17860,7 +17860,8 @@ var RopiUpstreamClient = class {
 var APP_URI = "ui://ropi/app.html";
 var APP_MIME = "text/html;profile=mcp-app";
 var APP_ONLY_META = { ui: { visibility: ["app"] } };
-var OPEN_ROPI_META = {
+var NO_ENTRYPOINTS = process.env.ROPI_NO_ENTRYPOINTS === "1" || process.env.ROPI_NO_ENTRYPOINTS === "true";
+var OPEN_ROPI_META = NO_ENTRYPOINTS ? { ui: { resourceUri: APP_URI } } : {
   ui: { resourceUri: APP_URI },
   "com.google.antigravity/ui": {
     entrypoints: [
