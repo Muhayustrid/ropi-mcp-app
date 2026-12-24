@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "ropi": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/ropi-mcp-app/dist/server.mjs"],
+      "env": {
+        "ROPI_URL": "https://ropi.co.id"
+      }
+    }
+  }
+}

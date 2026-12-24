@@ -1,0 +1,47 @@
+{
+  "name": "ropi-mcp-app",
+  "version": "1.0.0",
+  "description": "Cross-harness MCP App & smart-auth bridge for Frappe/ERPNext (ropi.co.id)",
+  "type": "module",
+  "bin": {
+    "ropi-mcp-app": "./dist/server.mjs"
+  },
+  "files": [
+    "dist",
+    "plugin.json",
+    "mcp_config.json",
+    "assets",
+    "skills",
+    "configs",
+    "scripts",
+    "README.md"
+  ],
+  "scripts": {
+    "build:ui": "vite build",
+    "build:server": "esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.mjs --banner:js=\"import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);\"",
+    "build": "npm run build:ui && npm run build:server",
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild test/auth.test.ts --bundle --platform=node --format=esm --target=node20 --outfile=/tmp/ropi-auth.test.mjs && node --test /tmp/ropi-auth.test.mjs",
+    "install:local": "node scripts/install.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

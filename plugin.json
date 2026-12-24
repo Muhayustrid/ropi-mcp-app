@@ -1,0 +1,18 @@
+{
+  "name": "ropi-mcp-app",
+  "displayName": "ROPI ERPNext",
+  "version": "1.0.0",
+  "description": "Cross-harness MCP App & smart-auth bridge for Frappe/ERPNext (ropi.co.id). Auto-normalizes Frappe token headers, works across Antigravity, Claude Code, Cursor, and Codex, and ships an interactive DocType & Document Explorer UI.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Muhammad Yusuf Tri Daryanto",
+    "url": "https://github.com/muhayustrid"
+  },
+  "homepage": "https://github.com/muhayustrid/ropi-mcp-app",
+  "repository": "https://github.com/muhayustrid/ropi-mcp-app",
+  "suggestedPrompts": [
+    "Open the ROPI ERPNext explorer to check connection status and installed apps",
+    "Search Sales Invoice documents from the last 7 days in ROPI ERPNext",
+    "Show the schema and fields of the Item DocType in ROPI ERPNext"
+  ]
+}
