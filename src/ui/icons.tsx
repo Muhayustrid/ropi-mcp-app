@@ -1,4 +1,5 @@
 import React from 'react';
+import ropiLogoUrl from './ropi-logo.png';
 
 interface IconProps {
   size?: number;
@@ -114,23 +115,15 @@ export function IconSignOut({ size = 13, className }: IconProps) {
   );
 }
 
-export function IconBrandMark({ size = 18, className }: IconProps) {
+export function IconBrandMark({ size = 22, className }: IconProps) {
   return (
-    <svg
+    <img
+      src={ropiLogoUrl}
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
+      alt="Ropi"
       className={className}
-      aria-hidden="true"
-    >
-      <rect x="2" y="2" width="20" height="20" rx="5.5" fill="currentColor" fillOpacity="0.1" />
-      <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1" />
-      <path
-        d="M7.5 17V7h5.2c2.3 0 3.7 1.2 3.7 3.1 0 1.45-.85 2.5-2.25 2.85L16.75 17h-2.4l-2.3-3.75H9.6V17H7.5Zm2.1-5.45h2.85c1.1 0 1.75-.5 1.75-1.35s-.65-1.3-1.75-1.3H9.6v2.65Z"
-        fill="currentColor"
-      />
-      <circle cx="17.25" cy="6.75" r="2.25" fill="#d97706" />
-    </svg>
+      style={{ objectFit: 'contain', display: 'block', flexShrink: 0 }}
+    />
   );
 }

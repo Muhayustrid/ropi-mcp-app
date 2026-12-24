@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="ROPI ERPNext">
-  <rect x="14" y="14" width="100" height="100" rx="24" fill="#1E293B"/>
-  <rect x="16" y="16" width="96" height="96" rx="22" fill="none" stroke="#F59E0B" stroke-width="3" stroke-opacity="0.85"/>
-  <path d="M40 90V38h26c12 0 19 6.5 19 16.5 0 7.6-4.2 13-11.2 15L86 90H72.5L61.8 71H52v19H40zm12-29h12.2c5.6 0 8.8-2.6 8.8-6.8 0-4.3-3.2-6.7-8.8-6.7H52V61z" fill="#F8FAFC"/>
-  <circle cx="88" cy="40" r="8" fill="#F59E0B"/>
-</svg>

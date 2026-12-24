@@ -1,6 +1,6 @@
 {
   "name": "ropi-mcp-app",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Cross-harness MCP App & smart-auth bridge for Frappe/ERPNext (ropi.co.id)",
   "type": "module",
   "bin": {

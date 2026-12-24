@@ -520,7 +520,7 @@ export function App() {
     <div className="workbench">
       <header className="header">
         <div className="header-left">
-          <IconBrandMark size={19} />
+          <IconBrandMark size={24} />
           <span className="brand-name">ROPI ERPNext</span>
           <span className="brand-sep">/</span>
           <span className="brand-host tabular">
@@ -577,7 +577,7 @@ export function App() {
       <main className="body">
         {tab === 'explorer' && status && !status.ok && (
           <section className="center-state">
-            <IconBrandMark size={36} />
+            <IconBrandMark size={64} />
             <h1 className="center-title">
               {status.state === 'unauthorized'
                 ? 'Session expired'
