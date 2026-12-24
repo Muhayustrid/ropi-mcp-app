@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -13,6 +14,7 @@ const configDir = process.env.XDG_CONFIG_HOME
   ? join(process.env.XDG_CONFIG_HOME, 'ropi-mcp')
   : join(homedir(), '.config', 'ropi-mcp');
 const configPath = join(configDir, 'config.json');
+const localServer = join(repoRoot, 'dist', 'server.mjs');
 
 function normalizeAuth(raw) {
   let value = raw.trim();
@@ -25,10 +27,11 @@ function normalizeAuth(raw) {
 const args = new Set(process.argv.slice(2));
 const skipPlugin = args.has('--no-plugin');
 const skipConfig = args.has('--no-config');
+const forceApiKey = args.has('--api-key');
 
 console.log('\n=== ROPI ERPNext MCP App Installer ===\n');
 
-if (!existsSync(join(repoRoot, 'dist', 'server.mjs')) || !existsSync(join(repoRoot, 'dist', 'index.html'))) {
+if (!existsSync(localServer) || !existsSync(join(repoRoot, 'dist', 'index.html'))) {
   console.error('Error: dist/ artifacts missing. Run `npm run build` first.');
   process.exit(1);
 }
@@ -38,26 +41,48 @@ if (!skipConfig) {
   try {
     const urlInput = (await rl.question('Frappe site URL [https://ropi.co.id]: ')).trim();
     const url = (urlInput || 'https://ropi.co.id').replace(/\/+$/, '');
-    const rawCred = (await rl.question('API Key:Secret (or leave empty to skip writing config): ')).trim();
-    if (rawCred) {
-      const authorization = normalizeAuth(rawCred);
-      mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      writeFileSync(
-        configPath,
-        JSON.stringify({ url, authorization }, null, 2) + '\n',
-        { encoding: 'utf8', mode: 0o600 },
-      );
-      try {
-        chmodSync(configPath, 0o600);
-      } catch {
-        // Ignore on Windows.
+    const mode = forceApiKey
+      ? '2'
+      : (
+          await rl.question(
+            '\nAuth mode:\n  [1] Browser login with ERPNext (OAuth 2.0 + PKCE, no API key needed) [default]\n  [2] API Key:Secret\n  [3] Skip for now\nChoose [1]: ',
+          )
+        ).trim() || '1';
+
+    if (mode === '1') {
+      rl.close();
+      console.log('\nOpening browser for ERPNext sign-in...');
+      const res = spawnSync(process.execPath, [localServer, 'login', url], { stdio: 'inherit' });
+      if (res.status !== 0) {
+        console.error('\n[WARN] Browser login did not complete. You can retry anytime with: node dist/server.mjs login');
       }
-      console.log(`\n[OK] Saved credentials to ${configPath} (normalized Frappe token header).`);
+    } else if (mode === '2') {
+      const rawCred = (await rl.question('API Key:Secret: ')).trim();
+      if (rawCred) {
+        const authorization = normalizeAuth(rawCred);
+        mkdirSync(configDir, { recursive: true, mode: 0o700 });
+        writeFileSync(configPath, JSON.stringify({ url, authorization }, null, 2) + '\n', {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+        try {
+          chmodSync(configPath, 0o600);
+        } catch {
+          // Ignore on Windows.
+        }
+        console.log(`\n[OK] Saved normalized token credentials to ${configPath}`);
+      } else {
+        console.log('\n[SKIP] Empty credential, skipped writing config.');
+      }
     } else {
-      console.log('\n[SKIP] Skipped writing credentials file.');
+      console.log('\n[SKIP] You can sign in later inside the ROPI ERPNext UI or via `node dist/server.mjs login`.');
     }
   } finally {
-    rl.close();
+    try {
+      rl.close();
+    } catch {
+      // Already closed.
+    }
   }
 }
 
@@ -69,25 +94,25 @@ if (!skipPlugin) {
       cpSync(src, join(pluginTarget, item), { recursive: true, force: true });
     }
   }
-  console.log(`[OK] Installed Antigravity plugin to ${pluginTarget}`);
+  console.log(`\n[OK] Installed Antigravity plugin to ${pluginTarget}`);
 }
 
-const serverPath = join(pluginTarget, 'dist', 'server.mjs');
-const fallbackServerPath = skipPlugin ? join(repoRoot, 'dist', 'server.mjs') : serverPath;
+const serverPath = skipPlugin ? localServer : join(pluginTarget, 'dist', 'server.mjs');
 
 console.log(`
-=== Use in Other Harnesses (no secrets needed in harness config) ===
+=== Use in Other Harnesses (no secrets or API keys in harness config!) ===
 
 Claude Code (~/.claude.json or .mcp.json):
-${JSON.stringify({ mcpServers: { ropi: { command: 'node', args: [fallbackServerPath] } } }, null, 2)}
+${JSON.stringify({ mcpServers: { ropi: { command: 'node', args: [serverPath] } } }, null, 2)}
 
 Cursor (~/.cursor/mcp.json):
-${JSON.stringify({ mcpServers: { ropi: { command: 'node', args: [fallbackServerPath] } } }, null, 2)}
+${JSON.stringify({ mcpServers: { ropi: { command: 'node', args: [serverPath] } } }, null, 2)}
 
 Codex (~/.codex/config.toml):
 [mcp_servers.ropi]
 command = "node"
-args = ["${fallbackServerPath.replace(/\\/g, '\\\\')}"]
+args = ["${serverPath.replace(/\\/g, '\\\\')}"]
 
-Done! In Antigravity, restart the server from Customizations / Plugins if it was already running.
+Sign in anytime (or switch account):  node "${serverPath}" login
+Sign out:                              node "${serverPath}" logout
 `);

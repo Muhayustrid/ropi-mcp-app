@@ -47,7 +47,7 @@ const PRESET_DOCTYPES = [
 ];
 
 const HARNESS_SNIPPETS = {
-  install: `git clone https://github.com/muhayustrid/ropi-mcp-app.git
+  install: `git clone https://github.com/Muhayustrid/ropi-mcp-app.git
 cd ropi-mcp-app
 node scripts/install.mjs`,
   antigravity: `{
@@ -127,6 +127,10 @@ export function App() {
   const [documentData, setDocumentData] = useState<Record<string, unknown> | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [toast, setToast] = useState('');
+  const [oauthState, setOauthState] = useState<'idle' | 'starting' | 'waiting' | 'error'>('idle');
+  const [oauthUrl, setOauthUrl] = useState('');
+  const [oauthError, setOauthError] = useState('');
+  const pollTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -304,8 +308,100 @@ export function App() {
 
     return () => {
       active = false;
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
     };
   }, [loadDocument, loadDocuments, searchDoctypes, showToast]);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const handleBrowserLogin = useCallback(async () => {
+    const client = appRef.current;
+    if (!client) return;
+    stopPolling();
+    setOauthError('');
+    setOauthState('starting');
+    try {
+      const res = await client.callServerTool({
+        name: 'ropi_app_oauth_start',
+        arguments: { siteUrl: status?.siteUrl || 'https://ropi.co.id' },
+      });
+      const sc = getStructured(res);
+      if (sc.error || typeof sc.authUrl !== 'string') {
+        setOauthState('error');
+        setOauthError(String(sc.error || 'Could not start OAuth login.'));
+        return;
+      }
+      setOauthUrl(sc.authUrl);
+      setOauthState('waiting');
+      try {
+        await client.openLink({ url: sc.authUrl });
+      } catch {
+        // Fallback link is shown right below if host blocks auto-open.
+      }
+      pollTimerRef.current = window.setInterval(() => {
+        void (async () => {
+          try {
+            const pollRes = await client.callServerTool({ name: 'ropi_app_oauth_poll', arguments: {} });
+            const psc = getStructured(pollRes);
+            if (psc.status === 'succeeded') {
+              stopPolling();
+              setOauthState('idle');
+              setOauthUrl('');
+              if (psc.connection && typeof psc.connection === 'object') {
+                setStatus(psc.connection as ConnectionStatus);
+              } else {
+                await refreshStatus(true);
+              }
+              setTab('explorer');
+              void loadDocuments(activeDoctype || 'Sales Invoice', { start: 0, search: '' });
+              showToast('Signed in with ERPNext!');
+            } else if (
+              psc.status === 'failed' ||
+              psc.status === 'cancelled' ||
+              psc.status === 'expired' ||
+              psc.status === 'idle'
+            ) {
+              stopPolling();
+              setOauthState('error');
+              setOauthError(String(psc.error || 'Login did not complete.'));
+            }
+          } catch {
+            // Keep polling briefly while callback finishes.
+          }
+        })();
+      }, 1500);
+    } catch (err) {
+      setOauthState('error');
+      setOauthError(err instanceof Error ? err.message : String(err));
+    }
+  }, [activeDoctype, loadDocuments, refreshStatus, showToast, status?.siteUrl, stopPolling]);
+
+  const handleLogout = useCallback(async () => {
+    const client = appRef.current;
+    if (!client) return;
+    stopPolling();
+    try {
+      const res = await client.callServerTool({ name: 'ropi_app_oauth_logout', arguments: {} });
+      const sc = getStructured(res);
+      if (sc.status && typeof sc.status === 'object') {
+        setStatus(sc.status as ConnectionStatus);
+      }
+      setRows([]);
+      setDocumentData(null);
+      setSelectedName('');
+      showToast('Signed out');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sign out failed');
+    }
+  }, [showToast, stopPolling]);
 
   const badge = useMemo(() => {
     if (!status) return { cls: 'warn', label: connected ? 'Checking…' : 'Connecting…' };
@@ -397,16 +493,39 @@ export function App() {
         <div className={`banner ${status.state === 'unauthorized' ? 'err' : 'warn'}`}>
           <strong>
             {status.state === 'unauthorized'
-              ? 'Authentication rejected (HTTP 401)'
+              ? 'Session expired or unauthorized (HTTP 401)'
               : status.state === 'unconfigured'
-                ? 'ROPI credentials not configured yet'
+                ? 'Sign in to ROPI ERPNext'
                 : 'Unable to reach ROPI MCP server'}
           </strong>
           <span>{status.error}</span>
-          <span style={{ opacity: 0.9 }}>
-            Run <code>node scripts/install.mjs</code> or save your API key &amp; secret to{' '}
-            <code>{status.configPath}</code>. Bare <code>key:secret</code> values are auto-prefixed with{' '}
-            <code>token </code>.
+          <div className="row" style={{ marginTop: 4 }}>
+            <button
+              className="btn btn-primary"
+              onClick={() => void handleBrowserLogin()}
+              disabled={oauthState === 'starting' || oauthState === 'waiting'}
+            >
+              {oauthState === 'starting'
+                ? 'Starting login…'
+                : oauthState === 'waiting'
+                  ? 'Waiting for browser login…'
+                  : 'Sign in with ERPNext (No API Key)'}
+            </button>
+            {oauthUrl && oauthState === 'waiting' && (
+              <button
+                className="btn"
+                onClick={() => {
+                  const c = appRef.current;
+                  if (c) void c.openLink({ url: oauthUrl });
+                }}
+              >
+                Open login page again
+              </button>
+            )}
+          </div>
+          {oauthError && <span style={{ fontWeight: 600 }}>{oauthError}</span>}
+          <span style={{ opacity: 0.85, fontSize: 11.5 }}>
+            Prefer CLI? Run <code>node dist/server.mjs login</code> (or <code>node scripts/install.mjs</code>).
           </span>
         </div>
       )}
@@ -579,6 +698,20 @@ export function App() {
           <section className="card">
             <div className="panel-head">
               <span className="panel-title">Connection Diagnostics</span>
+              <div className="row" style={{ gap: 5 }}>
+                {status?.authSource === 'oauth' && (
+                  <button className="btn btn-sm" onClick={() => void handleLogout()}>
+                    Sign out
+                  </button>
+                )}
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void handleBrowserLogin()}
+                  disabled={oauthState === 'starting' || oauthState === 'waiting'}
+                >
+                  {oauthState === 'waiting' ? 'Waiting…' : status?.ok ? 'Switch account' : 'Sign in with ERPNext'}
+                </button>
+              </div>
             </div>
             <div className="kv-grid">
               <div className="kv-key">Status</div>

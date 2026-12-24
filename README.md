@@ -19,20 +19,28 @@ Pasting a bare `<api_key>:<api_secret>` (or `Bearer <api_key>:<api_secret>`) fai
 - **Stores credentials once** in `~/.config/ropi-mcp/config.json` (`0600`) so you don't repeat secrets in every AI harness.
 - **Includes a pre-built `dist/` bundle** (singlefile HTML UI + bundled Node server) — zero `npm install` required at runtime, just **Node.js 20+**.
 
-## Quick Install (One Command)
+## Quick Install (One Command — No API Key Needed!)
 
 ```bash
-git clone https://github.com/muhayustrid/ropi-mcp-app.git
+git clone https://github.com/Muhayustrid/ropi-mcp-app.git
 cd ropi-mcp-app
 node scripts/install.mjs
 ```
 
-The interactive installer will:
-1. Ask for your Frappe site URL (default `https://ropi.co.id`) and `api_key:api_secret` (normalized automatically and saved to `~/.config/ropi-mcp/config.json` with mode `0600`).
-2. Copy the plugin into `~/.gemini/config/plugins/ropi-mcp-app/` for Antigravity.
-3. Print ready-to-paste config snippets for **Claude Code**, **Cursor**, and **Codex**.
+The interactive installer defaults to **Browser OAuth 2.0 + PKCE login**:
+1. Dynamically registers a public OAuth client via Frappe's `register_client` (RFC 7591) using a `127.0.0.1` loopback callback.
+2. Opens your browser so **each user signs in with their own ERPNext account** — no copying API keys or secrets!
+3. Stores the OAuth session (with auto-refresh token) locally in `~/.config/ropi-mcp/config.json` (`0600`).
+4. Installs the plugin into `~/.gemini/config/plugins/ropi-mcp-app/` and prints copy-paste configs for **Claude Code**, **Cursor**, and **Codex**.
 
-> Pass `--no-plugin` if you only want the config file for other harnesses, or `--no-config` if you prefer environment variables.
+You can also sign in directly inside the **ROPI ERPNext** UI (**Sign in with ERPNext** button) or via CLI anytime:
+
+```bash
+node dist/server.mjs login     # Browser sign-in (or switch account)
+node dist/server.mjs logout    # Revoke & clear local session
+```
+
+> Pass `--api-key` to `node scripts/install.mjs` if you prefer Frappe API Key/Secret (bare `key:secret` values are auto-prefixed with `token `). Pass `--no-plugin` if you only want the config file for other harnesses, or `--no-config` if you prefer environment variables.
 
 ## Features
 
@@ -62,9 +70,11 @@ Example templates are available in [`configs/`](./configs/).
 ## Ringkas Bahasa Indonesia
 
 1. Clone repo lalu jalankan `node scripts/install.mjs`.
-2. Masukkan `api_key:api_secret` dari ERPNext — prefix `token ` otomatis ditambahkan dan disimpan aman di `~/.config/ropi-mcp/config.json`.
-3. Buka **Customizations / Plugins** di Antigravity (atau restart server MCP) — **ROPI ERPNext** langsung tersedia di chat, menu `+` side pane, dan sidebar kiri.
-4. Untuk **Claude Code / Cursor / Codex**, cukup salin snippet yang dicetak oleh installer (tanpa perlu mengetik ulang API key/secret).
+2. Pilih **[1] Browser login with ERPNext** (default) — browser otomatis terbuka untuk login dengan akun ERPNext masing-masing user (**tanpa copy API key/secret**).
+3. Token OAuth + refresh token disimpan aman secara lokal di `~/.config/ropi-mcp/config.json` (`0600`).
+4. Buka **Customizations / Plugins** di Antigravity (atau restart server MCP) — **ROPI ERPNext** langsung tersedia di chat, menu `+` side pane, dan sidebar kiri. Bisa juga klik tombol **Sign in with ERPNext** langsung dari dalam UI.
+5. Untuk **Claude Code / Cursor / Codex**, cukup salin snippet yang dicetak oleh installer (tanpa perlu mengetik ulang kredensial).
+6. Ganti akun / logout kapan saja: `node dist/server.mjs login` atau `node dist/server.mjs logout`.
 
 ## Security
 

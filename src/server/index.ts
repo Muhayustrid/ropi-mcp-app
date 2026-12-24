@@ -11,6 +11,11 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { RopiUpstreamClient, UpstreamMcpError, type UpstreamCallResult } from './upstream.js';
+import {
+  revokeAndClearOAuth,
+  startOAuthLogin,
+  type PendingOAuthSession,
+} from './oauth.js';
 
 const APP_URI = 'ui://ropi/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
@@ -157,13 +162,74 @@ const APP_TOOLS = [
     },
     _meta: APP_ONLY_META,
   },
+  {
+    name: 'ropi_app_oauth_start',
+    title: 'ROPI App OAuth Start',
+    description: 'Start OAuth 2.0 + PKCE browser login with dynamic client registration (no API key needed).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        siteUrl: { type: 'string' },
+      },
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'ropi_app_oauth_poll',
+    title: 'ROPI App OAuth Poll',
+    description: 'Check status of an active browser OAuth login session.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'ropi_app_oauth_logout',
+    title: 'ROPI App OAuth Logout',
+    description: 'Revoke and clear the local OAuth browser session.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    _meta: APP_ONLY_META,
+  },
 ];
 
 const APP_TOOL_NAMES = new Set(APP_TOOLS.map((t) => t.name));
 
+async function runCliSubcommand(): Promise<boolean> {
+  const cmd = process.argv[2];
+  if (cmd === 'login') {
+    const siteUrl = process.argv[3] || process.env.ROPI_URL || 'https://ropi.co.id';
+    console.error(`[ropi-mcp-app] Starting browser login for ${siteUrl}...`);
+    const session = await startOAuthLogin({ siteUrl, openBrowser: true });
+    console.error(`[ropi-mcp-app] If your browser did not open, visit:\n${session.authUrl}\n`);
+    const result = await session.done;
+    if (!result.ok) {
+      console.error(`[ropi-mcp-app] Login failed: ${result.error}`);
+      process.exit(1);
+    }
+    console.error(`[ropi-mcp-app] Connected to ${result.siteUrl}! You can now use ROPI in any MCP harness.`);
+    return true;
+  }
+  if (cmd === 'logout') {
+    await revokeAndClearOAuth();
+    console.error('[ropi-mcp-app] Signed out and cleared local OAuth session.');
+    return true;
+  }
+  return false;
+}
+
 async function main() {
+  if (await runCliSubcommand()) return;
+
   const dataDir = parseDataDirArg();
   const upstream = new RopiUpstreamClient(dataDir);
+  let pendingOAuth: PendingOAuthSession | null = null;
 
   const server = new Server(
     { name: 'ropi-mcp-app', version: '1.0.0' },
@@ -369,6 +435,50 @@ async function main() {
           { doctype, name: docName, document: doc },
           Boolean(res.isError),
         );
+      }
+
+      if (name === 'ropi_app_oauth_start') {
+        pendingOAuth?.cancel();
+        const auth = upstream.getAuth();
+        const targetUrl = typeof args.siteUrl === 'string' && args.siteUrl.trim()
+          ? args.siteUrl.trim()
+          : auth.siteUrl;
+        pendingOAuth = await startOAuthLogin({
+          siteUrl: targetUrl,
+          configPath: auth.configPath,
+          openBrowser: false,
+        });
+        return jsonToolResult('Browser login session started.', {
+          status: pendingOAuth.status,
+          authUrl: pendingOAuth.authUrl,
+          siteUrl: pendingOAuth.siteUrl,
+        });
+      }
+
+      if (name === 'ropi_app_oauth_poll') {
+        if (!pendingOAuth) {
+          return jsonToolResult('No active login session.', { status: 'idle' });
+        }
+        const st = pendingOAuth.status;
+        if (st === 'succeeded') {
+          pendingOAuth = null;
+          const conn = await upstream.getStatus(true);
+          return jsonToolResult('OAuth login complete.', { status: 'succeeded', connection: conn });
+        }
+        const err = pendingOAuth.error;
+        if (st === 'failed' || st === 'cancelled' || st === 'expired') {
+          pendingOAuth = null;
+        }
+        return jsonToolResult(`OAuth status: ${st}`, { status: st, error: err });
+      }
+
+      if (name === 'ropi_app_oauth_logout') {
+        pendingOAuth?.cancel();
+        pendingOAuth = null;
+        const auth = upstream.getAuth();
+        await revokeAndClearOAuth(auth.configPath);
+        const conn = await upstream.getStatus(true);
+        return jsonToolResult('Signed out from ROPI ERPNext.', { status: conn });
       }
 
       // Forward any other tool call directly to the upstream Frappe MCP server.

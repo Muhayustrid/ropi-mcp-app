@@ -1,4 +1,5 @@
 import { resolveAuth, type ResolvedAuth } from './auth.js';
+import { refreshOAuthToken } from './oauth.js';
 
 export interface UpstreamTool {
   name: string;
@@ -124,7 +125,32 @@ export class RopiUpstreamClient {
     }
   }
 
-  private async rpc(auth: ResolvedAuth, method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  private async ensureFreshAuth(auth: ResolvedAuth): Promise<ResolvedAuth> {
+    if (
+      auth.source === 'oauth' &&
+      auth.oauth?.refreshToken &&
+      auth.oauth.expiresAt &&
+      auth.oauth.expiresAt - Date.now() < 60_000
+    ) {
+      try {
+        await refreshOAuthToken(auth.siteUrl, auth.oauth, auth.configPath);
+        const refreshed = this.getAuth();
+        this.resetIfAuthChanged(refreshed);
+        return refreshed;
+      } catch (err) {
+        console.error('[ropi-mcp-app] OAuth refresh failed:', err instanceof Error ? err.message : err);
+      }
+    }
+    return auth;
+  }
+
+  private async rpc(
+    initialAuth: ResolvedAuth,
+    method: string,
+    params: Record<string, unknown> = {},
+    allowRefresh = true,
+  ): Promise<unknown> {
+    const auth = allowRefresh ? await this.ensureFreshAuth(initialAuth) : initialAuth;
     if (!auth.authorization) {
       throw new UpstreamMcpError('No credentials configured.', 401);
     }
@@ -158,9 +184,22 @@ export class RopiUpstreamClient {
     const bodyText = await res.text();
     const contentType = res.headers.get('content-type') || '';
 
+    if ((res.status === 401 || res.status === 403) && allowRefresh && auth.source === 'oauth' && auth.oauth?.refreshToken) {
+      try {
+        await refreshOAuthToken(auth.siteUrl, auth.oauth, auth.configPath);
+        const refreshed = this.getAuth();
+        this.resetIfAuthChanged(refreshed);
+        return await this.rpc(refreshed, method, params, false);
+      } catch {
+        // Fall through to normal unauthorized error.
+      }
+    }
+
     if (res.status === 401 || res.status === 403) {
       throw new UpstreamMcpError(
-        `Upstream returned HTTP ${res.status} (${res.statusText || 'Unauthorized'}). Verify your Frappe API key/secret and ensure the header uses "token <api_key>:<api_secret>".`,
+        auth.source === 'oauth'
+          ? `OAuth session rejected (HTTP ${res.status}). Click "Sign in with ERPNext" to log in again.`
+          : `Upstream returned HTTP ${res.status} (${res.statusText || 'Unauthorized'}). Verify your Frappe credentials or sign in via browser.`,
         res.status,
       );
     }
@@ -259,7 +298,7 @@ export class RopiUpstreamClient {
         ok: false,
         state: 'unconfigured',
         toolCount: 0,
-        error: 'Credentials not configured yet. Run `node scripts/install.mjs` or set ROPI_API_KEY + ROPI_API_SECRET.',
+        error: 'Not signed in yet. Click "Sign in with ERPNext" (no API key needed) or run `node scripts/install.mjs`.',
       };
     }
 

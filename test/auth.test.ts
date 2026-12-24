@@ -6,6 +6,7 @@ import {
   maskAuthorization,
 } from '../src/server/auth.ts';
 import { parseFrappeInstructions, parseUpstreamBody } from '../src/server/upstream.ts';
+import { buildAuthorizationUrl, encodeQueryPercent20, generatePkcePair } from '../src/server/oauth.ts';
 
 describe('normalizeAuthorization', () => {
   it('adds token prefix to bare api_key:api_secret', () => {
@@ -89,5 +90,35 @@ describe('parseFrappeInstructions', () => {
     const parsed = parseFrappeInstructions(text);
     assert.equal(parsed.connectedUser, 'PT. JUARA ROTI INDONESIA (user@example.com)');
     assert.deepEqual(parsed.installedApps, ['Frappe Framework (frappe)', 'ERPNext (erpnext)']);
+  });
+});
+
+describe('OAuth PKCE & query encoding', () => {
+  it('generates S256 PKCE verifier and challenge', () => {
+    const pair = generatePkcePair();
+    assert.ok(pair.verifier.length >= 43);
+    assert.ok(pair.challenge.length >= 43);
+    assert.notEqual(pair.verifier, pair.challenge);
+  });
+
+  it('encodes spaces as %20 instead of + for Frappe oauthlib', () => {
+    const encoded = encodeQueryPercent20({ scope: 'mcp openid', note: 'a b' });
+    assert.equal(encoded, 'scope=mcp%20openid&note=a%20b');
+    assert.ok(!encoded.includes('+'));
+  });
+
+  it('builds valid authorization URL with S256 and 127.0.0.1 loopback', () => {
+    const url = buildAuthorizationUrl({
+      authorizationEndpoint: 'https://ropi.co.id/api/method/frappe.integrations.oauth2.authorize',
+      clientId: 'client-123',
+      redirectUri: 'http://127.0.0.1:43821/callback',
+      scope: 'mcp openid',
+      state: 'state-xyz',
+      codeChallenge: 'chal-abc',
+    });
+    assert.ok(url.startsWith('https://ropi.co.id/api/method/frappe.integrations.oauth2.authorize?'));
+    assert.ok(url.includes('code_challenge_method=S256'));
+    assert.ok(url.includes('scope=mcp%20openid'));
+    assert.ok(url.includes('redirect_uri=http%3A%2F%2F127.0.0.1%3A43821%2Fcallback'));
   });
 });

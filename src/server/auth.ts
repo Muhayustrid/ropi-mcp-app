@@ -1,12 +1,21 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 
 export const DEFAULT_ROPI_URL = 'https://ropi.co.id';
 export const DEFAULT_MCP_PATH = '/api/v2/mcp';
 
 export type AuthScheme = 'token' | 'Basic' | 'Bearer' | 'custom' | 'none';
-export type ConfigSource = 'env' | 'config-file' | 'none';
+export type ConfigSource = 'env' | 'oauth' | 'config-file' | 'none';
+
+export interface OAuthTokenData {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  clientId: string;
+  redirectUri: string;
+  scope?: string;
+}
 
 export interface StoredConfig {
   url?: string;
@@ -14,6 +23,7 @@ export interface StoredConfig {
   apiSecret?: string;
   token?: string;
   authorization?: string;
+  oauth?: OAuthTokenData;
 }
 
 export interface ResolvedAuth {
@@ -24,6 +34,7 @@ export interface ResolvedAuth {
   maskedAuth: string;
   source: ConfigSource;
   configPath: string;
+  oauth?: OAuthTokenData;
   note?: string;
 }
 
@@ -124,7 +135,7 @@ export function getDefaultConfigPath(): string {
   return join(homedir(), '.config', 'ropi-mcp', 'config.json');
 }
 
-function readStoredConfig(configPath: string): StoredConfig | null {
+export function readStoredConfig(configPath: string): StoredConfig | null {
   try {
     if (!existsSync(configPath)) return null;
     const text = readFileSync(configPath, 'utf8');
@@ -132,6 +143,22 @@ function readStoredConfig(configPath: string): StoredConfig | null {
     return parsed && typeof parsed === 'object' ? (parsed as StoredConfig) : null;
   } catch {
     return null;
+  }
+}
+
+export function writeStoredConfig(configPath: string, config: StoredConfig): void {
+  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
+  const cleaned = Object.fromEntries(
+    Object.entries(config).filter(([, value]) => value !== undefined),
+  );
+  writeFileSync(configPath, JSON.stringify(cleaned, null, 2) + '\n', {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  try {
+    chmodSync(configPath, 0o600);
+  } catch {
+    // Ignore on Windows.
   }
 }
 
@@ -177,13 +204,30 @@ export function resolveAuth(extraDataDir?: string): ResolvedAuth {
     };
   }
 
-  // 2. Fallback to local config file (~/.config/ropi-mcp/config.json or plugin data dir).
+  // 2. Fallback to local config file: prefer OAuth browser session, then API key/secret.
   for (const candidate of candidates) {
     const stored = readStoredConfig(candidate);
     if (!stored) continue;
+    const { siteUrl, mcpUrl } = normalizeSiteUrl(envRawUrl || stored.url);
+
+    if (stored.oauth?.accessToken) {
+      return {
+        siteUrl,
+        mcpUrl,
+        authorization: `Bearer ${stored.oauth.accessToken}`,
+        scheme: 'Bearer',
+        maskedAuth: maskAuthorization(`Bearer ${stored.oauth.accessToken}`, 'Bearer'),
+        source: 'oauth',
+        configPath: candidate,
+        oauth: stored.oauth,
+        note: stored.oauth.expiresAt && stored.oauth.expiresAt < Date.now()
+          ? 'OAuth access token expired; will auto-refresh on next request.'
+          : undefined,
+      };
+    }
+
     const rawAuth = pickRawAuth(stored);
     if (!rawAuth) continue;
-    const { siteUrl, mcpUrl } = normalizeSiteUrl(envRawUrl || stored.url);
     const norm = normalizeAuthorization(rawAuth);
     return {
       siteUrl,
